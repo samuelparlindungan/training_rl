@@ -13,36 +13,35 @@ if not os.path.exists(output_folder):
 
 class HydroponicTrainer:
     def __init__(self):
-        # 1. Penyesuaian Reward Berdasarkan Tabel 3.6 Dokumen B600
-        # -120 (Kritis Ekstrem), -80 (Kritis), -5 (Transisi), +10 (Sub-Opt), +50 (Goal)
+        # 1. Penyesuaian Reward Sesuai Tabel 3.6 Dokumen B600
+        # Formula: R(t+1) = Rzona(S t+1) 
+        # Tidak ada pengurangan cost/penalty aksi 
         self.rewards = np.array([
-            -120, -80, -80, -80, -120, # pH VL
-            -80,  -5,   10,   -5, -80,   # pH L
-            -80,  10,   50,   10, -80,   # pH Opt
-            -80,  -5,   10,   -5, -80,   # pH H
-            -120, -80, -80, -80, -120  # pH VH
+            -120, -80, -80, -80, -120, # State 1-5 (pH VL) [cite: 430]
+            -80,  -5,   10,   -5,  -80,  # State 6-10 (pH L) [cite: 430]
+            -80,   10,  50,   10,  -80,  # State 11-15 (pH Opt) [cite: 430]
+            -80,  -5,   10,   -5,  -80,  # State 16-20 (pH H) [cite: 430]
+            -120, -80, -80, -80, -120  # State 21-25 (pH VH) [cite: 430]
         ])
 
-        # 2. Definisi Aksi Berdasarkan Tabel 3.4 Dokumen B600
+        # 2. Definisi Aksi Sesuai Tabel 3.4 Dokumen B600 [cite: 400]
         self.actions = [
-            (0, 0), (1, 0), (2, 0), (-1, 0), (-2, 0), # Idle, pH Up S/L, pH Dw S/L
-            (0, 1), (0, 2), (0, -1), (0, -2)          # Nut S/L, Air S/L
+            (0, 0), (1, 0), (2, 0), (-1, 0), (-2, 0),
+            (0, 1), (0, 2), (0, -1), (0, -2)
         ]
         
         self.action_labels = [
-            "IDLE", "pH UP (S)", "pH UP (L)", 
-            "pH DW (S)", "pH DW (L)", 
-            "NUT (S)", "NUT (L)", 
-            "AIR (S)", "AIR (L)"
+            "IDLE", "pH UP (S)", "pH UP (L)", "pH DW (S)", "pH DW (L)", 
+            "NUT (S)", "NUT (L)", "AIR (S)", "AIR (L)"
         ]
 
         self.n_states = 25
         self.n_actions = 9
         self.q_table = np.zeros((self.n_states, self.n_actions))
         
-        # Hyperparameters Sesuai Bab 2.3.2 Dokumen B600
-        self.alpha = 0.1     # Learning Rate
-        self.gamma = 0.95    # Discount Factor
+        # Hyperparameters Sesuai Bab 2.3.2 
+        self.alpha = 0.1     # Learning Rate (α)
+        self.gamma = 0.95    # Discount Factor (γ)
         self.epsilon = 1.0
         self.epsilon_min = 0.01
         self.epsilon_decay = 0.995 
@@ -51,7 +50,7 @@ class HydroponicTrainer:
         ph_row, ec_col = divmod(state_idx, 5)
         d_ph, d_ec = self.actions[action_idx]
         
-        # Simulasi noise lingkungan (10% deviasi) sesuai file asli
+        # Noise lingkungan sesuai realisme simulasi
         if d_ph != 0 and np.random.rand() < 0.1: d_ph += np.random.choice([-1, 1])
         if d_ec != 0 and np.random.rand() < 0.1: d_ec += np.random.choice([-1, 1])
 
@@ -59,8 +58,8 @@ class HydroponicTrainer:
         new_ec = np.clip(ec_col + d_ec, 0, 4)
         return int((new_ph * 5) + new_ec)
 
-    def train(self, episodes=10000):
-        print("🚀 Memulai Training sesuai Standar B600...")
+    def train(self, episodes=5000):
+        print("🚀 Memulai Training Offline (Murni Standar B600)...")
         reward_history = []
         
         for ep in range(episodes):
@@ -70,6 +69,7 @@ class HydroponicTrainer:
             steps = 0
             
             while not done and steps < 100:
+                # Epsilon-Greedy Policy
                 if np.random.rand() < self.epsilon:
                     action = np.random.randint(0, 9)
                 else:
@@ -77,19 +77,17 @@ class HydroponicTrainer:
                 
                 next_state = self.get_next_state(state, action)
                 
-                # Logika Terminal: Capai Target (12) dan memilih IDLE (0)
-                if next_state == 12 and action == 0:
-                    reward = 50
-                    done = True
-                else:
-                    # Penalti Aksi (-1) untuk mendorong efisiensi
-                    cost = 0 if action == 0 else 1
-                    reward = self.rewards[next_state] - cost
+                # SESUAI B600: Reward hanya diambil dari zona state berikutnya 
+                reward = self.rewards[next_state] 
                 
-                # Update Q-Table (Persamaan Bellman)
+                # Update Q-Table (Persamaan Bellman) [cite: 265, 266]
                 old_val = self.q_table[state, action]
                 next_max = np.max(self.q_table[next_state])
                 self.q_table[state, action] = old_val + self.alpha * (reward + self.gamma * next_max - old_val)
+                
+                # Kondisi Selesai: Jika mencapai target (State 13 / Index 12) [cite: 387]
+                if next_state == 12:
+                    done = True
                 
                 state = next_state
                 total_reward += reward
@@ -102,41 +100,32 @@ class HydroponicTrainer:
         return reward_history
 
 # ==============================================================================
-# EKSEKUSI DAN VISUALISASI LENGKAP
+# EKSEKUSI DAN VISUALISASI
 # ==============================================================================
 trainer = HydroponicTrainer()
-history = trainer.train(episodes=10000) 
+history = trainer.train(episodes=5000) 
 
 sns.set(style="whitegrid", context="paper", font_scale=1.2)
 
-# --- GRAFIK 1: KONVERGENSI ---
+# Grafik Konvergensi
 plt.figure(figsize=(10, 6))
-plt.plot(history, color='lightgray', alpha=0.4, label='Reward Raw')
 moving_avg = pd.Series(history).rolling(window=150).mean()
+plt.plot(history, color='lightgray', alpha=0.3, label='Raw Reward')
 plt.plot(moving_avg, color='blue', linewidth=2, label='Moving Average (150 eps)')
-plt.title('Grafik Konvergensi Pelatihan (B600 Standard)', fontweight='bold')
+plt.title('Grafik Konvergensi Pelatihan (Sesuai Metodologi B600)', fontweight='bold')
 plt.xlabel('Episode')
-plt.ylabel('Total Reward')
+plt.ylabel('Total Akumulasi Reward')
 plt.legend()
-plt.savefig(os.path.join(output_folder, '1_grafik_konvergensi.png'), dpi=300)
-plt.show()
+plt.savefig(os.path.join(output_folder, '1_grafik_konvergensi.png'), dpi=300, bbox_inches='tight')
 
-# --- GRAFIK 2: Q-TABLE HEATMAP ---
+# Heatmap Q-Table
 plt.figure(figsize=(12, 10))
-sns.heatmap(trainer.q_table, cmap="RdYlGn", xticklabels=trainer.action_labels, 
+sns.heatmap(trainer.q_table, cmap="RdYlGn", center=0, 
+            xticklabels=trainer.action_labels, 
             yticklabels=[f"State {i+1}" for i in range(25)])
-plt.title('Visualisasi Q-Table Lengkap', fontweight='bold')
-plt.savefig(os.path.join(output_folder, '2_heatmap_qtable_lengkap.png'), dpi=300)
-plt.show()
+plt.title('Visualisasi Q-Table Lengkap (Tabel 3.5 B600)', fontweight='bold')
+plt.xlabel('Aksi (Actions)')
+plt.ylabel('Kondisi (States)')
+plt.savefig(os.path.join(output_folder, '2_heatmap_qtable_lengkap.png'), dpi=300, bbox_inches='tight')
 
-# --- GRAFIK 3: STATE VALUE MAP (5x5) ---
-value_grid = np.max(trainer.q_table, axis=1).reshape(5, 5)
-plt.figure(figsize=(8, 7))
-sns.heatmap(value_grid, annot=True, fmt=".0f", cmap="RdYlGn", 
-            xticklabels=["VL", "L", "Opt", "H", "VH"], 
-            yticklabels=["VL", "L", "Opt", "H", "VH"])
-plt.title('Peta Nilai Keadaan (State Value 5x5)', fontweight='bold')
-plt.savefig(os.path.join(output_folder, '3_peta_nilai_state_5x5.png'), dpi=300)
-plt.show()
-
-print("\n✅ Training selesai dan seluruh gambar telah disimpan.")
+print(f"\n✅ Training selesai. Logic mengikuti R(t+1) = Rzona(S t+1).")
